@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import toast from "react-hot-toast";
-import { Search, Eye, Trash2 } from "lucide-react";
-import { get, del } from "@/utils/request";
+import { Search, Eye, Trash2, Bluetooth } from "lucide-react";
+import { get, post, del } from "@/utils/request";
 import { API_ENDPOINTS } from "@/utils/endpoints";
 import { formatCurrency, formatDateTime } from "@/utils/format";
 import { useDebounce } from "@/hooks/useDebounce";
@@ -12,6 +12,7 @@ import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { TableScroll } from "@/components/ui/ResponsiveTable";
 import { showTypedConfirm } from "@/components/ui/ConfirmTypedToast";
+import { ThermalPrinterModal } from "@/components/receipt/ThermalPrinterModal";
 
 export default function HistoryPage({ isAdmin = false }) {
   const basePath = isAdmin ? "/admin/riwayat" : "/amil/riwayat";
@@ -27,6 +28,9 @@ export default function HistoryPage({ isAdmin = false }) {
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(10);
   const [deletingAll, setDeletingAll] = useState(false);
+  const [thermalData, setThermalData] = useState(null);
+  const [showThermalModal, setShowThermalModal] = useState(false);
+  const [printingId, setPrintingId] = useState(null);
   const debouncedSearch = useDebounce(search);
 
   useEffect(() => {
@@ -78,6 +82,20 @@ export default function HistoryPage({ isAdmin = false }) {
         }
       },
     });
+  };
+
+  const handleOpenThermal = async (txId) => {
+    setPrintingId(txId);
+    try {
+      const res = await post(API_ENDPOINTS.TRANSACTIONS.PRINT(txId));
+      setThermalData(res.data);
+      setData((prev) => prev.map((row) => (row.id === txId ? { ...row, status: "PRINTED" } : row)));
+      setShowThermalModal(true);
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Gagal menyiapkan struk thermal");
+    } finally {
+      setPrintingId(null);
+    }
   };
 
   return (
@@ -158,9 +176,20 @@ export default function HistoryPage({ isAdmin = false }) {
                       </span>
                     </td>
                     <td className="p-3 text-center">
-                      <Link to={`${basePath}/${tx.id}`} className="inline-flex items-center gap-1 text-primary-600 hover:text-primary-700 text-sm">
-                        <Eye className="h-4 w-4" /> Detail
-                      </Link>
+                      <div className="inline-flex items-center gap-3">
+                        <Link to={`${basePath}/${tx.id}`} className="inline-flex items-center gap-1 text-primary-600 hover:text-primary-700 text-sm">
+                          <Eye className="h-4 w-4" /> Detail
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenThermal(tx.id)}
+                          disabled={printingId === tx.id}
+                          title="Cetak Struk Bluetooth Thermal"
+                          className="inline-flex items-center gap-1 text-blue-600 hover:text-blue-700 text-sm disabled:opacity-50"
+                        >
+                          <Bluetooth className="h-4 w-4" /> Print
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -169,6 +198,13 @@ export default function HistoryPage({ isAdmin = false }) {
           <div className="p-3"><Pagination pagination={pagination} onPageChange={setPage} onLimitChange={(l) => { setLimit(l); setPage(1); }} /></div>
         </div>
       )}
+
+      <ThermalPrinterModal
+        isOpen={showThermalModal}
+        onClose={() => setShowThermalModal(false)}
+        transaction={thermalData?.transaction}
+        settings={thermalData?.settings}
+      />
     </div>
   );
 }

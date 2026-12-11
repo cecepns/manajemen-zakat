@@ -1,17 +1,18 @@
 import { useEffect, useState } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import toast from "react-hot-toast";
-import { Printer, Download, Lock, Pencil, Trash2, MessageCircle, ArrowLeft } from "lucide-react";
+import { Printer, Download, Lock, Pencil, Trash2, MessageCircle, ArrowLeft, Bluetooth, Copy } from "lucide-react";
 import { get, post, del } from "@/utils/request";
 import { API_ENDPOINTS } from "@/utils/endpoints";
 import { formatCurrency, formatDateTime } from "@/utils/format";
 import { shareReceiptTextViaWhatsApp, shareReceiptImageViaWhatsApp, buildReceiptWaMessage } from "@/utils/whatsapp";
+import { copyReceiptImageToClipboard, renderReceiptCanvas } from "@/utils/receiptImage";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import { ReceiptSlip } from "@/components/receipt/ReceiptSlip";
 import { WaShareModal } from "@/components/receipt/WaShareModal";
+import { ThermalPrinterModal } from "@/components/receipt/ThermalPrinterModal";
 import { TransactionEditModal } from "@/components/transactions/TransactionEditModal";
 import { Modal } from "@/components/ui/Modal";
-import html2canvas from "html2canvas";
 import jsPDF from "jspdf";
 
 export default function TransactionDetailPage({ isAdmin = false }) {
@@ -26,13 +27,17 @@ export default function TransactionDetailPage({ isAdmin = false }) {
   const [showEdit, setShowEdit] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [sharingWa, setSharingWa] = useState(false);
+  const [copyingImage, setCopyingImage] = useState(false);
   const [showWaModal, setShowWaModal] = useState(false);
+  const [showThermalModal, setShowThermalModal] = useState(false);
+  const [preparingThermal, setPreparingThermal] = useState(false);
   const [captureData, setCaptureData] = useState(null);
 
   const ensureReceiptData = async () => {
     if (printData) return printData;
     const res = await post(API_ENDPOINTS.TRANSACTIONS.PRINT(id));
     setPrintData(res.data);
+    fetchTx();
     return res.data;
   };
 
@@ -81,6 +86,24 @@ export default function TransactionDetailPage({ isAdmin = false }) {
     }
   };
 
+  const handleCopyImage = async () => {
+    setCopyingImage(true);
+    try {
+      const data = await ensureReceiptData();
+      const elementId = await prepareCapture(data);
+      await copyReceiptImageToClipboard(elementId);
+      toast.success("Gambar struk disalin! Silakan paste (Ctrl+V) di WhatsApp.");
+    } catch (err) {
+      if (err?.name === "NotAllowedError") {
+        toast.error("Struk siap disalin. Klik Copy Gambar sekali lagi untuk menyalin ke clipboard.");
+      } else {
+        toast.error(err?.message || "Gagal menyalin gambar struk");
+      }
+    } finally {
+      setCopyingImage(false);
+    }
+  };
+
   const fetchTx = () => {
     get(API_ENDPOINTS.TRANSACTIONS.DETAIL(id))
       .then((res) => setTx(res.data))
@@ -106,31 +129,33 @@ export default function TransactionDetailPage({ isAdmin = false }) {
 
   const handleWhatsApp = () => setShowWaModal(true);
 
+  const handleOpenThermal = async () => {
+    setPreparingThermal(true);
+    try {
+      await ensureReceiptData();
+      setShowThermalModal(true);
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Gagal menyiapkan struk thermal");
+    } finally {
+      setPreparingThermal(false);
+    }
+  };
+
   const handleDownloadPDF = async () => {
-    let data = printData || captureData;
-    if (!data) {
-      const res = await post(API_ENDPOINTS.TRANSACTIONS.PRINT(id));
-      data = res.data;
-      setPrintData(data);
-      setCaptureData(data);
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    try {
+      const data = await ensureReceiptData();
+      const elementId = await prepareCapture(data);
+      const canvas = await renderReceiptCanvas(elementId);
+      const img = canvas.toDataURL("image/png");
+      const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: [80, 200] });
+      const imgWidth = 70;
+      const imgHeight = (canvas.height * imgWidth) / canvas.width;
+      pdf.addImage(img, "PNG", 5, 5, imgWidth, imgHeight);
+      pdf.save(`struk-${tx.code}.pdf`);
+      toast.success("PDF berhasil diunduh");
+    } catch (err) {
+      toast.error(err?.message || "Gagal membuat PDF");
     }
-
-    const elementId = showReceipt ? "receipt-print" : "receipt-capture";
-    const element = document.getElementById(elementId);
-    if (!element) {
-      toast.error("Struk belum siap");
-      return;
-    }
-
-    const canvas = await html2canvas(element, { scale: 2, useCORS: true, backgroundColor: "#ffffff" });
-    const img = canvas.toDataURL("image/png");
-    const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: [80, 200] });
-    const imgWidth = 70;
-    const imgHeight = (canvas.height * imgWidth) / canvas.width;
-    pdf.addImage(img, "PNG", 5, 5, imgWidth, imgHeight);
-    pdf.save(`struk-${tx.code}.pdf`);
-    toast.success("PDF berhasil diunduh");
   };
 
   const handleDelete = async () => {
@@ -200,9 +225,17 @@ export default function TransactionDetailPage({ isAdmin = false }) {
           <button onClick={handlePrint} disabled={printing} className="flex items-center gap-2 bg-primary-600 text-white px-4 py-2 rounded-lg text-sm hover:bg-primary-700 disabled:opacity-50">
             {printing ? <LoadingSpinner size="sm" /> : <><Printer className="h-4 w-4" /> {isLocked ? "Lihat Struk" : "Cetak Struk"}</>}
           </button>
+          <button onClick={handleOpenThermal} disabled={preparingThermal} className="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-lg text-sm hover:bg-blue-700 disabled:opacity-50">
+            {preparingThermal ? <LoadingSpinner size="sm" /> : <><Bluetooth className="h-4 w-4" /> Print Bluetooth</>}
+          </button>
           {isLocked && (
             <button onClick={handleWhatsApp} className="flex items-center gap-2 bg-green-600 text-white px-4 py-2 rounded-lg text-sm hover:bg-green-700">
               <MessageCircle className="h-4 w-4" /> Kirim WA
+            </button>
+          )}
+          {isLocked && (
+            <button onClick={handleCopyImage} disabled={copyingImage} className="flex items-center gap-2 app-btn-outline px-4 py-2 rounded-lg text-sm disabled:opacity-50">
+              {copyingImage ? <LoadingSpinner size="sm" /> : <><Copy className="h-4 w-4" /> Copy Gambar</>}
             </button>
           )}
           {isLocked && (
@@ -222,19 +255,30 @@ export default function TransactionDetailPage({ isAdmin = false }) {
         isOpen={showEdit}
         onClose={() => setShowEdit(false)}
         transaction={tx}
-        onSaved={fetchTx}
+        onSaved={() => {
+          setPrintData(null);
+          setCaptureData(null);
+          fetchTx();
+        }}
       />
 
       <Modal isOpen={showReceipt} onClose={() => setShowReceipt(false)} title="Slip Pembayaran" size="sm">
         {printData && (
           <div>
             <ReceiptSlip transaction={printData.transaction} settings={printData.settings} />
-            <div className="flex flex-wrap gap-2 mt-4 no-print">
-              <button onClick={() => window.print()} className="flex-1 bg-primary-600 text-white py-2 rounded-lg text-sm">Cetak</button>
-              <button onClick={handleDownloadPDF} className="flex-1 app-btn-outline py-2 rounded-lg text-sm">PDF</button>
+            <div className="grid grid-cols-2 gap-2 mt-4 no-print">
+              <button onClick={() => setShowThermalModal(true)} className="inline-flex items-center justify-center gap-1.5 bg-blue-600 text-white py-2 px-3 rounded-lg text-sm hover:bg-blue-700">
+                <Bluetooth className="h-4 w-4" /> Cetak Thermal
+              </button>
+              <button onClick={handleCopyImage} disabled={copyingImage} className="inline-flex items-center justify-center gap-1.5 bg-purple-600 text-white py-2 px-3 rounded-lg text-sm hover:bg-purple-700 disabled:opacity-50">
+                {copyingImage ? <LoadingSpinner size="sm" /> : <><Copy className="h-4 w-4" /> Copy Gambar</>}
+              </button>
+              <button onClick={handleDownloadPDF} className="inline-flex items-center justify-center gap-1.5 app-btn-outline py-2 px-3 rounded-lg text-sm">
+                <Download className="h-4 w-4" /> PDF
+              </button>
               {tx.status === "PRINTED" && (
-                <button onClick={handleWhatsApp} className="flex-1 bg-green-600 text-white py-2 rounded-lg text-sm">
-                  Kirim WA
+                <button onClick={handleWhatsApp} className="inline-flex items-center justify-center gap-1.5 bg-green-600 text-white py-2 px-3 rounded-lg text-sm hover:bg-green-700">
+                  <MessageCircle className="h-4 w-4" /> Kirim WA
                 </button>
               )}
             </div>
@@ -242,17 +286,26 @@ export default function TransactionDetailPage({ isAdmin = false }) {
         )}
       </Modal>
 
+      <ThermalPrinterModal
+        isOpen={showThermalModal}
+        onClose={() => setShowThermalModal(false)}
+        transaction={printData?.transaction}
+        settings={printData?.settings}
+      />
+
       <WaShareModal
         isOpen={showWaModal}
         onClose={() => setShowWaModal(false)}
         phone={tx.muzakki_phone}
         onShareText={handleWaText}
         onShareImage={handleWaImage}
+        onCopyImage={handleCopyImage}
         sharingImage={sharingWa}
+        copyingImage={copyingImage}
       />
 
       {(captureData || printData) && !showReceipt && (
-        <div className="fixed left-0 top-0 -z-50 opacity-0 pointer-events-none w-[360px]" aria-hidden="true">
+        <div className="fixed -left-[9999px] top-0 w-[384px] pointer-events-none bg-white" aria-hidden="true">
           <ReceiptSlip
             elementId="receipt-capture"
             transaction={(captureData || printData).transaction}

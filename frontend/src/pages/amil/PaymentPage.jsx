@@ -1,13 +1,16 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
-import { Save, Eye } from "lucide-react";
+import { Save, Eye, Bluetooth, Copy } from "lucide-react";
 import { get, post } from "@/utils/request";
 import { API_ENDPOINTS } from "@/utils/endpoints";
 import { formatCurrency, toNumber } from "@/utils/format";
+import { copyReceiptImageToClipboard } from "@/utils/receiptImage";
 import { Modal } from "@/components/ui/Modal";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import { CurrencyInput, IntegerInput, DecimalInput } from "@/components/ui/MoneyInput";
+import { ReceiptSlip } from "@/components/receipt/ReceiptSlip";
+import { ThermalPrinterModal } from "@/components/receipt/ThermalPrinterModal";
 
 const emptyForm = {
   muzakki_name: "",
@@ -27,6 +30,10 @@ export default function PaymentPage() {
   const [loading, setLoading] = useState(false);
   const [preview, setPreview] = useState(null);
   const [showPreview, setShowPreview] = useState(false);
+  const [thermalData, setThermalData] = useState(null);
+  const [showThermalModal, setShowThermalModal] = useState(false);
+  const [preparingThermal, setPreparingThermal] = useState(false);
+  const [copyingImage, setCopyingImage] = useState(false);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -68,6 +75,7 @@ export default function PaymentPage() {
     try {
       const res = await post(API_ENDPOINTS.TRANSACTIONS.CREATE, buildPayload());
       setPreview(res.data);
+      setThermalData(null);
       setShowPreview(true);
       toast.success("Transaksi berhasil disimpan");
       setForm({ ...emptyForm, rice_price_per_jiwa: ricePrice });
@@ -75,6 +83,47 @@ export default function PaymentPage() {
       toast.error(err.response?.data?.message || "Gagal menyimpan");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const ensureReceiptData = async () => {
+    if (!preview?.id) return null;
+    if (thermalData?.transaction?.id === preview.id) return thermalData;
+    const res = await post(API_ENDPOINTS.TRANSACTIONS.PRINT(preview.id));
+    setThermalData(res.data);
+    setPreview((prev) => (prev ? { ...prev, status: "PRINTED" } : prev));
+    return res.data;
+  };
+
+  const handlePrintThermal = async () => {
+    if (!preview?.id) return;
+    setPreparingThermal(true);
+    try {
+      await ensureReceiptData();
+      setShowThermalModal(true);
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Gagal menyiapkan struk thermal");
+    } finally {
+      setPreparingThermal(false);
+    }
+  };
+
+  const handleCopyImage = async () => {
+    if (!preview?.id) return;
+    setCopyingImage(true);
+    try {
+      await ensureReceiptData();
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await copyReceiptImageToClipboard("payment-receipt-capture");
+      toast.success("Gambar struk disalin! Silakan paste (Ctrl+V) di WhatsApp.");
+    } catch (err) {
+      if (err?.name === "NotAllowedError") {
+        toast.error("Struk siap disalin. Klik Copy Gambar sekali lagi untuk menyalin ke clipboard.");
+      } else {
+        toast.error(err?.message || "Gagal menyalin gambar struk");
+      }
+    } finally {
+      setCopyingImage(false);
     }
   };
 
@@ -174,8 +223,14 @@ export default function PaymentPage() {
               <div><span className="text-gray-500">Total:</span> <span className="font-bold">{formatCurrency(preview.grand_total)}</span></div>
               <div><span className="text-gray-500">Status:</span> <span className="text-amber-600">{preview.status}</span></div>
             </div>
-            <div className="flex gap-2">
-              <button onClick={() => navigate(`/amil/riwayat/${preview.id}`)} className="flex items-center gap-2 bg-primary-600 text-white px-4 py-2 rounded-lg text-sm">
+            <div className="flex flex-wrap gap-2">
+              <button onClick={handlePrintThermal} disabled={preparingThermal} className="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-lg text-sm hover:bg-blue-700 disabled:opacity-50">
+                {preparingThermal ? <LoadingSpinner size="sm" /> : <><Bluetooth className="h-4 w-4" /> Print Bluetooth</>}
+              </button>
+              <button onClick={handleCopyImage} disabled={copyingImage} className="flex items-center gap-2 bg-purple-600 text-white px-4 py-2 rounded-lg text-sm hover:bg-purple-700 disabled:opacity-50">
+                {copyingImage ? <LoadingSpinner size="sm" /> : <><Copy className="h-4 w-4" /> Copy Gambar</>}
+              </button>
+              <button onClick={() => navigate(`/amil/riwayat/${preview.id}`)} className="flex items-center gap-2 bg-primary-600 text-white px-4 py-2 rounded-lg text-sm hover:bg-primary-700">
                 <Eye className="h-4 w-4" /> Lihat Detail & Cetak
               </button>
               <button onClick={() => setShowPreview(false)} className="app-btn-outline px-4 py-2 rounded-lg text-sm">Tutup</button>
@@ -183,6 +238,23 @@ export default function PaymentPage() {
           </div>
         )}
       </Modal>
+
+      <ThermalPrinterModal
+        isOpen={showThermalModal}
+        onClose={() => setShowThermalModal(false)}
+        transaction={thermalData?.transaction}
+        settings={thermalData?.settings}
+      />
+
+      {thermalData && (
+        <div className="fixed -left-[9999px] top-0 w-[384px] pointer-events-none bg-white" aria-hidden="true">
+          <ReceiptSlip
+            elementId="payment-receipt-capture"
+            transaction={thermalData.transaction}
+            settings={thermalData.settings}
+          />
+        </div>
+      )}
     </div>
   );
 }
