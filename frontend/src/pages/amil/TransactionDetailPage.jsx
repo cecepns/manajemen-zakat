@@ -6,7 +6,7 @@ import { get, post, del } from "@/utils/request";
 import { API_ENDPOINTS } from "@/utils/endpoints";
 import { formatCurrency, formatDateTime } from "@/utils/format";
 import { shareReceiptTextViaWhatsApp, shareReceiptImageViaWhatsApp, buildReceiptWaMessage } from "@/utils/whatsapp";
-import { copyReceiptImageToClipboard, renderReceiptCanvas } from "@/utils/receiptImage";
+import { copyReceiptImageToClipboard, printReceiptNormal, renderReceiptCanvas } from "@/utils/receiptImage";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import { ReceiptSlip } from "@/components/receipt/ReceiptSlip";
 import { WaShareModal } from "@/components/receipt/WaShareModal";
@@ -28,6 +28,7 @@ export default function TransactionDetailPage({ isAdmin = false }) {
   const [deleting, setDeleting] = useState(false);
   const [sharingWa, setSharingWa] = useState(false);
   const [copyingImage, setCopyingImage] = useState(false);
+  const [normalPrinting, setNormalPrinting] = useState(false);
   const [showWaModal, setShowWaModal] = useState(false);
   const [showThermalModal, setShowThermalModal] = useState(false);
   const [preparingThermal, setPreparingThermal] = useState(false);
@@ -141,6 +142,19 @@ export default function TransactionDetailPage({ isAdmin = false }) {
     }
   };
 
+  const handleNormalPrint = async () => {
+    setNormalPrinting(true);
+    try {
+      const data = await ensureReceiptData();
+      const elementId = await prepareCapture(data);
+      await printReceiptNormal(elementId);
+    } catch (err) {
+      toast.error(err?.message || "Gagal mencetak struk");
+    } finally {
+      setNormalPrinting(false);
+    }
+  };
+
   const handleDownloadPDF = async () => {
     try {
       const data = await ensureReceiptData();
@@ -228,6 +242,9 @@ export default function TransactionDetailPage({ isAdmin = false }) {
           <button onClick={handleOpenThermal} disabled={preparingThermal} className="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-lg text-sm hover:bg-blue-700 disabled:opacity-50">
             {preparingThermal ? <LoadingSpinner size="sm" /> : <><Bluetooth className="h-4 w-4" /> Print Bluetooth</>}
           </button>
+          <button onClick={handleNormalPrint} disabled={normalPrinting} className="flex items-center gap-2 app-btn-outline px-4 py-2 rounded-lg text-sm disabled:opacity-50">
+            {normalPrinting ? <LoadingSpinner size="sm" /> : <><Printer className="h-4 w-4" /> Cetak Biasa</>}
+          </button>
           {isLocked && (
             <button onClick={handleWhatsApp} className="flex items-center gap-2 bg-green-600 text-white px-4 py-2 rounded-lg text-sm hover:bg-green-700">
               <MessageCircle className="h-4 w-4" /> Kirim WA
@@ -268,7 +285,10 @@ export default function TransactionDetailPage({ isAdmin = false }) {
             <ReceiptSlip transaction={printData.transaction} settings={printData.settings} />
             <div className="grid grid-cols-2 gap-2 mt-4 no-print">
               <button onClick={() => setShowThermalModal(true)} className="inline-flex items-center justify-center gap-1.5 bg-blue-600 text-white py-2 px-3 rounded-lg text-sm hover:bg-blue-700">
-                <Bluetooth className="h-4 w-4" /> Cetak Thermal
+                <Bluetooth className="h-4 w-4" /> Cetak Bluetooth
+              </button>
+              <button onClick={handleNormalPrint} disabled={normalPrinting} className="inline-flex items-center justify-center gap-1.5 bg-primary-600 text-white py-2 px-3 rounded-lg text-sm hover:bg-primary-700 disabled:opacity-50">
+                {normalPrinting ? <LoadingSpinner size="sm" /> : <><Printer className="h-4 w-4" /> Cetak Biasa</>}
               </button>
               <button onClick={handleCopyImage} disabled={copyingImage} className="inline-flex items-center justify-center gap-1.5 bg-purple-600 text-white py-2 px-3 rounded-lg text-sm hover:bg-purple-700 disabled:opacity-50">
                 {copyingImage ? <LoadingSpinner size="sm" /> : <><Copy className="h-4 w-4" /> Copy Gambar</>}
@@ -277,7 +297,7 @@ export default function TransactionDetailPage({ isAdmin = false }) {
                 <Download className="h-4 w-4" /> PDF
               </button>
               {tx.status === "PRINTED" && (
-                <button onClick={handleWhatsApp} className="inline-flex items-center justify-center gap-1.5 bg-green-600 text-white py-2 px-3 rounded-lg text-sm hover:bg-green-700">
+                <button onClick={handleWhatsApp} className="col-span-2 inline-flex items-center justify-center gap-1.5 bg-green-600 text-white py-2 px-3 rounded-lg text-sm hover:bg-green-700">
                   <MessageCircle className="h-4 w-4" /> Kirim WA
                 </button>
               )}
@@ -291,6 +311,7 @@ export default function TransactionDetailPage({ isAdmin = false }) {
         onClose={() => setShowThermalModal(false)}
         transaction={printData?.transaction}
         settings={printData?.settings}
+        onNormalPrint={handleNormalPrint}
       />
 
       <WaShareModal

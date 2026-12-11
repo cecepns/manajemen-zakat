@@ -1,11 +1,15 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
+import toast from "react-hot-toast";
 import { Bluetooth, BluetoothConnected, BluetoothOff, Printer, AlertCircle, TestTube2 } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
+import { ReceiptSlip } from "@/components/receipt/ReceiptSlip";
 import { useThermalPrinter } from "@/hooks/useThermalPrinter";
 import { previewTransactionReceiptText } from "@/utils/thermalPrinter";
+import { printReceiptNormal } from "@/utils/receiptImage";
 
-export function ThermalPrinterModal({ isOpen, onClose, transaction, settings }) {
+export function ThermalPrinterModal({ isOpen, onClose, transaction, settings, onNormalPrint }) {
+  const [normalPrinting, setNormalPrinting] = useState(false);
   const {
     supported,
     connected,
@@ -37,6 +41,23 @@ export function ThermalPrinterModal({ isOpen, onClose, transaction, settings }) 
     if (ok) onClose?.();
   };
 
+  const handleNormalPrint = async () => {
+    if (!transaction) return;
+    if (onNormalPrint) {
+      await onNormalPrint();
+      return;
+    }
+    setNormalPrinting(true);
+    try {
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await printReceiptNormal("thermal-modal-normal-print");
+    } catch (err) {
+      toast.error(err?.message || "Gagal mencetak struk");
+    } finally {
+      setNormalPrinting(false);
+    }
+  };
+
   return (
     <Modal isOpen={isOpen} onClose={onClose} title="Cetak Struk Bluetooth Thermal" size="md">
       <div className="space-y-4">
@@ -46,7 +67,7 @@ export function ThermalPrinterModal({ isOpen, onClose, transaction, settings }) 
             <div>
               <p className="font-semibold">Web Bluetooth tidak tersedia di browser ini</p>
               <p className="mt-0.5">
-                Gunakan Google Chrome atau Microsoft Edge (Android / Desktop) melalui HTTPS atau localhost agar bisa terhubung langsung ke printer Bluetooth thermal.
+                Gunakan Google Chrome atau Microsoft Edge (Android / Desktop) melalui HTTPS atau localhost agar bisa terhubung langsung ke printer Bluetooth thermal, atau gunakan tombol Cetak Biasa.
               </p>
             </div>
           </div>
@@ -142,12 +163,14 @@ export function ThermalPrinterModal({ isOpen, onClose, transaction, settings }) 
         {transaction && (
           <div>
             <p className="text-xs font-medium text-gray-700 mb-1.5">
-              Preview Teks Struk ({paperWidth === "80" ? "80mm / 48 kolom" : "58mm / 32 kolom"})
+              Preview Struk Thermal ({paperWidth === "80" ? "80mm / 48 kolom" : "58mm / 32 kolom"})
             </p>
-            <div className="rounded-xl border bg-gray-900 p-3.5 overflow-x-auto max-h-72 overflow-y-auto">
-              <pre className="font-mono text-[11px] leading-snug text-gray-100 whitespace-pre mx-auto w-fit">
-                {receiptPreview}
-              </pre>
+            <div className="rounded-xl border border-gray-200 bg-gray-100 p-4 overflow-x-auto max-h-80 overflow-y-auto">
+              <div className="bg-white text-gray-900 border border-gray-200 shadow-sm rounded-md px-4 py-4 mx-auto w-fit">
+                <pre className="font-mono text-[11px] leading-relaxed text-gray-900 whitespace-pre">
+                  {receiptPreview}
+                </pre>
+              </div>
             </div>
           </div>
         )}
@@ -157,7 +180,7 @@ export function ThermalPrinterModal({ isOpen, onClose, transaction, settings }) 
             type="button"
             onClick={handlePrint}
             disabled={!supported || !transaction || connecting || printing}
-            className="flex-1 inline-flex items-center justify-center gap-2 rounded-lg bg-primary-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-primary-700 disabled:opacity-50"
+            className="flex-1 inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
           >
             {printing ? (
               <>
@@ -165,10 +188,19 @@ export function ThermalPrinterModal({ isOpen, onClose, transaction, settings }) 
               </>
             ) : (
               <>
-                <Printer className="h-4 w-4" />
-                {connected ? "Cetak ke Printer Bluetooth" : "Hubungkan & Cetak Struk"}
+                <Bluetooth className="h-4 w-4" />
+                {connected ? "Cetak Bluetooth" : "Hubungkan & Cetak"}
               </>
             )}
+          </button>
+          <button
+            type="button"
+            onClick={handleNormalPrint}
+            disabled={!transaction || normalPrinting}
+            className="inline-flex items-center justify-center gap-2 rounded-lg bg-primary-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-primary-700 disabled:opacity-50"
+          >
+            {normalPrinting ? <LoadingSpinner size="sm" /> : <Printer className="h-4 w-4" />}
+            Cetak Biasa
           </button>
           <button
             type="button"
@@ -179,6 +211,16 @@ export function ThermalPrinterModal({ isOpen, onClose, transaction, settings }) 
           </button>
         </div>
       </div>
+
+      {isOpen && transaction && !onNormalPrint && (
+        <div className="fixed -left-[9999px] top-0 w-[384px] pointer-events-none bg-white" aria-hidden="true">
+          <ReceiptSlip
+            elementId="thermal-modal-normal-print"
+            transaction={transaction}
+            settings={settings}
+          />
+        </div>
+      )}
     </Modal>
   );
 }

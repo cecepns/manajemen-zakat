@@ -78,3 +78,90 @@ export const copyReceiptImageToClipboard = async (elementId = "receipt-capture")
     ]);
   }
 };
+
+export const printReceiptNormal = async (elementId = "receipt-print") => {
+  const canvas = await renderReceiptCanvas(elementId);
+  const dataUrl = canvas.toDataURL("image/png");
+
+  await new Promise((resolve, reject) => {
+    const iframe = document.createElement("iframe");
+    iframe.style.position = "fixed";
+    iframe.style.right = "0";
+    iframe.style.bottom = "0";
+    iframe.style.width = "0";
+    iframe.style.height = "0";
+    iframe.style.border = "0";
+    iframe.setAttribute("aria-hidden", "true");
+    document.body.appendChild(iframe);
+
+    const cleanup = () => {
+      setTimeout(() => {
+        if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+      }, 1000);
+    };
+
+    const doc = iframe.contentDocument || iframe.contentWindow?.document;
+    if (!doc || !iframe.contentWindow) {
+      cleanup();
+      reject(new Error("Gagal menyiapkan halaman cetak"));
+      return;
+    }
+
+    doc.open();
+    doc.write(`<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Struk Pembayaran Zakat</title>
+    <style>
+      @page { margin: 4mm; }
+      html, body { margin: 0; padding: 0; background: #ffffff; }
+      body { display: flex; justify-content: center; }
+      img { width: 76mm; max-width: 100%; height: auto; display: block; }
+    </style>
+  </head>
+  <body>
+    <img id="print-receipt-img" src="${dataUrl}" alt="Struk Pembayaran" />
+  </body>
+</html>`);
+    doc.close();
+
+    const img = doc.getElementById("print-receipt-img");
+    const triggerPrint = () => {
+      const win = iframe.contentWindow;
+      if (!win) {
+        cleanup();
+        reject(new Error("Jendela cetak tidak tersedia"));
+        return;
+      }
+      const fallbackTimer = setTimeout(cleanup, 60000);
+      win.addEventListener(
+        "afterprint",
+        () => {
+          clearTimeout(fallbackTimer);
+          cleanup();
+        },
+        { once: true }
+      );
+      win.focus();
+      win.print();
+      resolve();
+    };
+
+    if (img?.complete) {
+      triggerPrint();
+    } else if (img) {
+      img.addEventListener("load", triggerPrint, { once: true });
+      img.addEventListener(
+        "error",
+        () => {
+          cleanup();
+          reject(new Error("Gagal memuat gambar struk untuk dicetak"));
+        },
+        { once: true }
+      );
+    } else {
+      triggerPrint();
+    }
+  });
+};

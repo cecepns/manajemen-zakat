@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
-import { Save, Eye, Bluetooth, Copy } from "lucide-react";
+import { Save, Eye, Bluetooth, Copy, Printer } from "lucide-react";
 import { get, post } from "@/utils/request";
 import { API_ENDPOINTS } from "@/utils/endpoints";
 import { formatCurrency, toNumber } from "@/utils/format";
-import { copyReceiptImageToClipboard } from "@/utils/receiptImage";
+import { copyReceiptImageToClipboard, printReceiptNormal } from "@/utils/receiptImage";
 import { Modal } from "@/components/ui/Modal";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import { CurrencyInput, IntegerInput, DecimalInput } from "@/components/ui/MoneyInput";
@@ -34,6 +34,7 @@ export default function PaymentPage() {
   const [showThermalModal, setShowThermalModal] = useState(false);
   const [preparingThermal, setPreparingThermal] = useState(false);
   const [copyingImage, setCopyingImage] = useState(false);
+  const [normalPrinting, setNormalPrinting] = useState(false);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -124,6 +125,20 @@ export default function PaymentPage() {
       }
     } finally {
       setCopyingImage(false);
+    }
+  };
+
+  const handleNormalPrint = async () => {
+    if (!preview?.id) return;
+    setNormalPrinting(true);
+    try {
+      await ensureReceiptData();
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await printReceiptNormal("payment-receipt-capture");
+    } catch (err) {
+      toast.error(err?.message || "Gagal mencetak struk");
+    } finally {
+      setNormalPrinting(false);
     }
   };
 
@@ -227,6 +242,9 @@ export default function PaymentPage() {
               <button onClick={handlePrintThermal} disabled={preparingThermal} className="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-lg text-sm hover:bg-blue-700 disabled:opacity-50">
                 {preparingThermal ? <LoadingSpinner size="sm" /> : <><Bluetooth className="h-4 w-4" /> Print Bluetooth</>}
               </button>
+              <button onClick={handleNormalPrint} disabled={normalPrinting} className="flex items-center gap-2 app-btn-outline px-4 py-2 rounded-lg text-sm disabled:opacity-50">
+                {normalPrinting ? <LoadingSpinner size="sm" /> : <><Printer className="h-4 w-4" /> Cetak Biasa</>}
+              </button>
               <button onClick={handleCopyImage} disabled={copyingImage} className="flex items-center gap-2 bg-purple-600 text-white px-4 py-2 rounded-lg text-sm hover:bg-purple-700 disabled:opacity-50">
                 {copyingImage ? <LoadingSpinner size="sm" /> : <><Copy className="h-4 w-4" /> Copy Gambar</>}
               </button>
@@ -244,6 +262,7 @@ export default function PaymentPage() {
         onClose={() => setShowThermalModal(false)}
         transaction={thermalData?.transaction}
         settings={thermalData?.settings}
+        onNormalPrint={handleNormalPrint}
       />
 
       {thermalData && (
